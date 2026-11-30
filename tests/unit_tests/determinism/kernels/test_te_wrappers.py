@@ -24,6 +24,7 @@ import torch
 import megatron.core.extensions.transformer_engine as te_ext
 import megatron.core.transformer.custom_layers.batch_invariant_kernels as bik
 from megatron.core import parallel_state
+from megatron.core.activations import squared_relu
 from megatron.core.enums import Fp8Recipe
 from megatron.core.extensions.transformer_engine import HAVE_TE, TEFusedMLP, mark_grouped_tensor
 from megatron.core.fp8_utils import get_fp8_context, is_mxfp8tensor, prepare_model_for_fp8_inference
@@ -937,6 +938,7 @@ class TestTEWrappers:
             moe_router_topk=2,
             moe_grouped_gemm=True,
             add_bias_linear=False,
+            activation_func=squared_relu,
             fp8="hybrid",
             fp8_recipe=global_recipe,
             fp8_param=True,
