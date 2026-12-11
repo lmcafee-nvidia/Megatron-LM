@@ -1269,8 +1269,8 @@ class LLaVAModel(MegatronModule):
         # Encoder-only calls explicitly refresh media embeddings; decoder KV metadata from a
         # prior request must not suppress that work.
         use_inference_kv_cache = (
-            self.add_decoder
-            and inference_context is not None
+            inference_context is not None
+            and self.add_decoder
             and hasattr(inference_context, 'key_value_memory_dict')
             and (
                 "image_tokens_count" in inference_context.key_value_memory_dict
