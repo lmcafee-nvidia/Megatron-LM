@@ -943,8 +943,10 @@ def delete_cuda_graphs():
         # while preserving only shape/type metadata used to match that runner
         # for recapture. Some metadata objects also own shared inter-graph
         # buffers, so clearing the visible argument tuples alone is insufficient.
+        # Like the graphs above, the metadata may be absent on a partially built runner.
         for arg_meta in chain(
-            runner.fwd_graph_input_arg_metas, runner.fwd_graph_input_kwarg_metas.values()
+            getattr(runner, "fwd_graph_input_arg_metas", ()),
+            getattr(runner, "fwd_graph_input_kwarg_metas", {}).values(),
         ):
             buffer_metadata = getattr(arg_meta, "cg_buffer_metadata", None)
             if buffer_metadata is not None:

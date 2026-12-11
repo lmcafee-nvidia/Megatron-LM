@@ -2603,9 +2603,13 @@ class _AsyncPairwiseHarness(_DynamicInferenceEngineTestBase):
                 )
             graph_output_pointers = _recorded(runtime, "cuda-graph-output-pointer", 1)
             assert graph_output_pointers
-            # A block graph outputs the controller's logits buffer; layer graphs never do.
+            # A last-stage block graph outputs the controller's logits buffer. Layer graphs never
+            # do, nor does an earlier pipeline stage, which outputs hidden states and receives
+            # the logits by broadcast.
             block_scope = context.inference_cuda_graph_scope == InferenceCudaGraphScope.block
-            assert (controller._all_logits_cuda.data_ptr() in graph_output_pointers) == block_scope
+            graph_writes_logits = block_scope and controller._is_last_pp_stage
+            logits_ptr = controller._all_logits_cuda.data_ptr()
+            assert (logits_ptr in graph_output_pointers) == graph_writes_logits
         if "graph-decode-config" in signals:
             assert not context.use_cuda_graphs_for_non_decode_steps
             assert context.config.cuda_graph_sizing_distribution == (
