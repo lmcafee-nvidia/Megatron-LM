@@ -1788,6 +1788,19 @@ def validate_args(args, defaults={}):
         expert_tensor_parallel_size=args.expert_tensor_parallel_size,
         batch_invariant_peer_tp_size=args.batch_invariant_peer_tp_size,
         moe_ep_invariant_combine=args.moe_ep_invariant_combine,
+        peer_tp_features=dict(
+            fp8=args.fp8 is not None,
+            fp4=args.fp4 is not None,
+            # core_transformer_config_from_args builds TransformerConfig.quant_recipe from these.
+            quant_recipe=bool(
+                getattr(args, 'kitchen_config_file', None) is not None
+                or getattr(args, 'kitchen_recipe_number', None) is not None
+                or args.te_precision_config_file
+            ),
+            delay_wgrad_compute=args.delay_wgrad_compute,
+            tp_comm_overlap=args.tp_comm_overlap,
+            moe_shared_expert_overlap=args.moe_shared_expert_overlap,
+        ),
         inference_shards=args.inference_shards,
         world_size=args.world_size,
     )
