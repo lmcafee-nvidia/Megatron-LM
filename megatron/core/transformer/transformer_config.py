@@ -57,6 +57,49 @@ except ImportError:
     HAVE_PACKAGING = False
 
 
+def check_batch_invariant_peer_tp_features(
+    tensor_model_parallel_size: int,
+    batch_invariant_peer_tp_size: int,
+    *,
+    fp8: bool = False,
+    fp4: bool = False,
+    quant_recipe: bool = False,
+    delay_wgrad_compute: bool = False,
+    tp_comm_overlap: bool = False,
+    moe_shared_expert_overlap: bool = False,
+) -> None:
+    """Raise if a model at tensor_model_parallel_size cannot match peer TP
+    batch_invariant_peer_tp_size with the features it uses (each flag says whether one is on).
+
+    TransformerConfig checks its own TP size. A copy of a config at another TP size, such as an
+    RL rollout model's, skips that check, so whoever sets that size checks it with this.
+    """
+    shards = math.lcm(tensor_model_parallel_size, batch_invariant_peer_tp_size)
+    if shards <= tensor_model_parallel_size:
+        return
+    # Several shards per rank: the row-parallel forward is one batched cuBLAS GEMM over the
+    # rank's shards plus the ordered reduction, outside TE's linear.
+    unsupported = {
+        # An MXFP8 GEMM per K-shard is not built yet; per-tensor-scaled FP8/FP4 would also need
+        # one scale per shard to match a rank holding one shard.
+        "fp8": fp8,
+        "fp4": fp4,
+        "quant_recipe": quant_recipe,
+        # The weight gradient is computed in the backward, not deferred to TE.
+        "delay_wgrad_compute": delay_wgrad_compute,
+        "tp_comm_overlap": tp_comm_overlap,
+        # The caller would reduce one partial per rank, not one per shard.
+        "moe_shared_expert_overlap": moe_shared_expert_overlap,
+    }
+    names = sorted(name for name, enabled in unsupported.items() if enabled)
+    if names:
+        raise ValueError(
+            f"Matching peer TP {batch_invariant_peer_tp_size} from "
+            f"tensor_model_parallel_size ({tensor_model_parallel_size}) is not "
+            f"supported with {', '.join(names)} yet."
+        )
+
+
 @dataclass
 class TransformerConfig(ModelParallelConfig):
     """Configuration object for megatron-core transformers.
@@ -5394,28 +5437,16 @@ class TransformerConfig(ModelParallelConfig):
                     "batch_invariant_peer_tp_size needs the native cross entropy: TE's fused "
                     "cross entropy sums each rank's vocab slice, which depends on the TP size."
                 )
-            if self.batch_invariant_tp_shards > self.tensor_model_parallel_size:
-                # Several shards per rank: the row-parallel forward is one batched cuBLAS GEMM
-                # over the rank's shards plus the ordered reduction, outside TE's linear.
-                unsupported = {
-                    # An MXFP8 GEMM per K-shard is not built yet; per-tensor-scaled FP8/FP4
-                    # would also need one scale per shard to match a rank holding one shard.
-                    "fp8": self.fp8 is not None,
-                    "fp4": self.fp4 is not None,
-                    "quant_recipe": self.quant_recipe is not None,
-                    # The weight gradient is computed in the backward, not deferred to TE.
-                    "delay_wgrad_compute": self.delay_wgrad_compute,
-                    "tp_comm_overlap": self.tp_comm_overlap,
-                    # The caller would reduce one partial per rank, not one per shard.
-                    "moe_shared_expert_overlap": self.moe_shared_expert_overlap,
-                }
-                names = sorted(name for name, enabled in unsupported.items() if enabled)
-                if names:
-                    raise ValueError(
-                        f"Matching peer TP {self.batch_invariant_peer_tp_size} from "
-                        f"tensor_model_parallel_size ({self.tensor_model_parallel_size}) is not "
-                        f"supported with {', '.join(names)} yet."
-                    )
+            check_batch_invariant_peer_tp_features(
+                self.tensor_model_parallel_size,
+                self.batch_invariant_peer_tp_size,
+                fp8=self.fp8 is not None,
+                fp4=self.fp4 is not None,
+                quant_recipe=self.quant_recipe is not None,
+                delay_wgrad_compute=self.delay_wgrad_compute,
+                tp_comm_overlap=self.tp_comm_overlap,
+                moe_shared_expert_overlap=self.moe_shared_expert_overlap,
+            )
 
         if self.moe_ep_invariant_combine:
             if not self.batch_invariant_mode:
