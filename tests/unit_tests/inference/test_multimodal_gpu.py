@@ -715,7 +715,7 @@ def test_static_tile_tags_lower_and_reject_learned_absolute_positions(model_para
     ):
         first, first_step, first_finished = _run_request(engine, 175, first_media, trace)
         reuse, reuse_step, reuse_finished = _run_request(
-            engine, 176, {"media_cache_key": first_media["media_cache_key"]}, trace
+            engine, 176, {"media_hash_keychain": first_media["media_hash_keychain"]}, trace
         )
         distinct, distinct_step, distinct_finished = _run_request(
             engine, 177, distinct_media, trace
