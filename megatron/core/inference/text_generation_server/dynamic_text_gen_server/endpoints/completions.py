@@ -5,6 +5,7 @@ import dataclasses
 import logging
 
 from megatron.core.inference.inference_request import prepare_multimodal_data
+from megatron.core.inference.media_preprocessing import get_media_token_ids
 
 from ..incremental_detokenizer import (
     HuggingFaceFastIncrementalDetokenizer,
@@ -23,6 +24,7 @@ from .common import (
     run_inference,
     sampling_params_for_choice,
     submit_requests,
+    submit_streaming_requests,
     unwrap_batch,
     validate_offload_params,
 )
@@ -204,7 +206,7 @@ try:
         tokenizer = current_app.config['tokenizer']
 
         req = await request.get_json(force=True)
-        if req is None:
+        if not isinstance(req, dict):
             return "Invalid or missing JSON body", 400
 
         # Opaque metadata forwarded to the engine's payload stager. Keys starting
@@ -236,6 +238,10 @@ try:
             )
             echo = extras["echo"]
             multi_modal_data = parse_multi_modal_data(req)
+            if multi_modal_data is not None:
+                multi_modal_data["expandable_token_ids"] = get_media_token_ids(
+                    tokenizer, current_app.config['multimodal_prompt_config']
+                )
         except (ValueError, TypeError) as e:
             return f"Invalid sampling parameter: {e}", 400
 
@@ -256,9 +262,6 @@ try:
             except ValueError as error:
                 return str(error), 400
 
-        # TODO: streaming submissions made before a mid-loop failure are not aborted. Their
-        # handles are AsyncStreams, not ids, and they abort through openai_stream's finally,
-        # which never runs because the generator is never started.
         request_ids = []
         tasks = []
         streams = []
@@ -277,15 +280,12 @@ try:
                 for index, prompt_tokens in enumerate(prompts_as_tokens)
             ]
             if stream_requested:
-                streams = [
-                    client.add_request_streaming(
-                        prompt_tokens,
-                        per_request_params,
-                        multi_modal_data=prepared_multimodal_data,
-                        offload_params=offload_params,
-                    )
-                    for prompt_tokens, per_request_params in submissions
-                ]
+                streams = submit_streaming_requests(
+                    client,
+                    submissions,
+                    multi_modal_data=prepared_multimodal_data,
+                    offload_params=offload_params,
+                )
             else:
                 request_ids, tasks = submit_requests(
                     client,
