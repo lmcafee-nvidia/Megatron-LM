@@ -317,6 +317,7 @@ def test_hybrid_model_passes_ids_to_decoder_only_for_hash_routing(
         config=config,
         hybrid_layer_config_list=None,
         _has_custom_layers=False,
+        _decoder_uses_mla=False,
         decoder=decoder,
         position_embedding_type='none',
         pre_process=True,
@@ -325,6 +326,7 @@ def test_hybrid_model_passes_ids_to_decoder_only_for_hash_routing(
         mtp_process=False,
         vocab_size=128,
     )
+    model._rotary_pos_emb_inputs = MethodType(HybridModel._rotary_pos_emb_inputs, model)
     input_ids = torch.arange(8).reshape(2, 4)
     hidden_states = torch.randn(4, 2, 8)
 
@@ -361,6 +363,7 @@ def test_hybrid_model_sequence_shards_hash_ids_with_decoder_input(monkeypatch, p
     model = SimpleNamespace(
         hybrid_layer_config_list=None,
         _has_custom_layers=False,
+        _decoder_uses_mla=False,
         config=SimpleNamespace(
             fine_grained_activation_offloading=False,
             moe_paged_stash=False,
@@ -378,6 +381,7 @@ def test_hybrid_model_sequence_shards_hash_ids_with_decoder_input(monkeypatch, p
         vocab_size=128,
         pg_collection=SimpleNamespace(tp=tp_group),
     )
+    model._rotary_pos_emb_inputs = MethodType(HybridModel._rotary_pos_emb_inputs, model)
     input_ids = torch.arange(8).reshape(2, 4)
     padding_mask = torch.tensor([[False, True, False, True], [True, False, True, False]])
     hidden_states = torch.randn(2, 2, 8)
@@ -446,6 +450,7 @@ def test_hybrid_model_scatters_embedding_for_sequence_parallel(monkeypatch):
         embedding=embedding,
         hybrid_layer_config_list=None,
         _has_custom_layers=False,
+        _decoder_uses_mla=False,
         position_embedding_type="none",
         pre_process=True,
         post_process=False,
@@ -454,6 +459,7 @@ def test_hybrid_model_scatters_embedding_for_sequence_parallel(monkeypatch):
         vocab_size=128,
         pg_collection=SimpleNamespace(tp=tp_group),
     )
+    model._rotary_pos_emb_inputs = MethodType(HybridModel._rotary_pos_emb_inputs, model)
     input_ids = torch.arange(8).reshape(2, 4)
     position_ids = torch.arange(4).repeat(2, 1)
 
@@ -515,6 +521,7 @@ def test_hybrid_model_shards_each_layout_padding_mask(
         decoder=decoder,
         hybrid_layer_config_list=None,
         _has_custom_layers=False,
+        _decoder_uses_mla=False,
         position_embedding_type="none",
         pre_process=pre_process,
         post_process=False,
@@ -522,6 +529,7 @@ def test_hybrid_model_shards_each_layout_padding_mask(
         mtp_process=False,
         pg_collection=SimpleNamespace(tp=tp_group),
     )
+    model._rotary_pos_emb_inputs = MethodType(HybridModel._rotary_pos_emb_inputs, model)
     hidden_states = torch.randn(4 if sequence_parallel else 8, 1, 8)
     decoder.input_tensor = hidden_states
     HybridModel.forward(

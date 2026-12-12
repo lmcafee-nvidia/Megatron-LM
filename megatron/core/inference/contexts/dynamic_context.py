@@ -413,6 +413,14 @@ class DynamicInferenceContext(MTPContextMixin, BaseInferenceContext):
     def __init__(self, model_config: TransformerConfig, inference_config: InferenceConfig):
         super().__init__(inference_config=inference_config)
 
+        # Flash decoding keeps each layer's KV cache in a static per-layer buffer; attention
+        # runs it only under static batching.
+        if model_config.flash_decode:
+            raise ValueError(
+                "Flash decode is only applicable to static batching; set flash_decode=False "
+                "to use the dynamic inference context."
+            )
+
         # Dynamic inference owns a replicated paged KV cache and feeds complete
         # request sequences directly to FlashAttention. It does not partition or
         # gather those sequences across a context-parallel group. Reject CP here,

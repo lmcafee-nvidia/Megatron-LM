@@ -1,6 +1,6 @@
 # Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 
-from types import SimpleNamespace
+from types import MethodType, SimpleNamespace
 
 import pytest
 import torch
@@ -143,6 +143,7 @@ def test_packed_schedule_pipeline_cp_and_hybrid_sp(dynamic_cp, cp_size, hybrid):
                 decoder=decoder,
                 hybrid_layer_config_list=None,
                 _has_custom_layers=False,
+                _decoder_uses_mla=False,
                 position_embedding_type='none',
                 pre_process=pg.pp.rank() == 0,
                 post_process=False,
@@ -150,6 +151,7 @@ def test_packed_schedule_pipeline_cp_and_hybrid_sp(dynamic_cp, cp_size, hybrid):
                 mtp_process=False,
                 pg_collection=pg,
             )
+            model._rotary_pos_emb_inputs = MethodType(HybridModel._rotary_pos_emb_inputs, model)
             boundary = result.get_batch('contiguous')
             decoder.input_tensor = torch.zeros(
                 boundary['padding_mask'].shape[1] // pg.tp.size(), 1, 8, device='cuda'
