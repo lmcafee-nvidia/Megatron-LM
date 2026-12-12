@@ -5512,6 +5512,8 @@ class TestMTPDraftStepRequestIsolation:
                 mamba_num_groups=4,
                 mamba_state_dim=16,
                 gdp_num_householder=2,
+                # The default cuDNN GDP backend needs Blackwell; FLA's also runs on Hopper.
+                gdp_backend="fla",
             )
         elif model_type == "kda":
             if not HAVE_FLA_KDA:
