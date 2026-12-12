@@ -438,6 +438,12 @@ def _replay_flash_dispatch(path, flash_version, sink):
                 )
                 for name, value in inputs.items()
             }
+            # With 600 and 700 keys at scale 0.25, each row's log-sum-exp is near 10, where the
+            # replay's +-0.25 sinks move no FP16 output. Sinks near that log-sum-exp take a
+            # visible share of the softmax, so both checks below can see the sink.
+            fp16_inputs["softmax_offset"] = torch.linspace(
+                8.0, 12.0, heads, device="cuda", dtype=torch.float16
+            )
             actual = fn(**fp16_inputs)
             references = []
             q = fp16_inputs["q"].squeeze(1).float()
