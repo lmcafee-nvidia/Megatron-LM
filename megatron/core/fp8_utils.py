@@ -1057,7 +1057,12 @@ if HAVE_TE:
             else:
                 input_chunks, output_chunks = 1, 1
 
-            seq_len, batch_size, hidden_size = input_tensor.shape
+            if input_tensor.ndim < 2:
+                raise ValueError(
+                    "FP8 inference linear inputs must have at least token and hidden dimensions"
+                )
+            input_shape = input_tensor.shape
+            seq_len = input_shape[0]
             assert seq_len % input_chunks == 0, (
                 f"Sequence length {seq_len} is not divisible by the {input_chunks} "
                 f"tensor-parallel ranks that {type(module).__name__} reduce-scatters it to"
@@ -1070,9 +1075,10 @@ if HAVE_TE:
             padded_seq_len = padded_input_2d.shape[0]
             padded_chunk_len = padded_seq_len // input_chunks
 
-            # Reshape back to (padded_S, B, H)
-            padded_input_3d = padded_input_2d.view(padded_seq_len, batch_size, hidden_size)
-            output = original_forward(padded_input_3d, *args, **kwargs)
+            # Restore all non-sequence dimensions. Linear inputs can be either
+            # [S, B, H] transformer states or [tokens, H] packed media states.
+            padded_input = padded_input_2d.reshape(padded_seq_len, *input_shape[1:])
+            output = original_forward(padded_input, *args, **kwargs)
 
             # Handle output
             if isinstance(output, tuple):
@@ -1083,11 +1089,11 @@ if HAVE_TE:
                 other_outputs = ()
 
             # Unpad output - reshape to 2D, unpad each chunk, reshape back
-            _, _, output_hidden_size = output_tensor.shape
+            output_shape = output_tensor.shape
             output_2d = output_tensor.reshape(padded_chunk_len * output_chunks, -1)
             unpadded_output_2d = _unpad_funcs[output_chunks](output_2d, [chunk_len] * output_chunks)
             unpadded_output = unpadded_output_2d.reshape(
-                chunk_len * output_chunks, batch_size, output_hidden_size
+                chunk_len * output_chunks, *output_shape[1:]
             )
 
             if other_outputs:
