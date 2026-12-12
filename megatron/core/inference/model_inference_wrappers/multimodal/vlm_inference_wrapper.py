@@ -9,7 +9,7 @@ from megatron.core.inference.communication_utils import (
     is_pipeline_last_stage,
 )
 from megatron.core.inference.config import MediaPromptSpec, MultimodalPromptConfig
-from megatron.core.inference.contexts import StaticInferenceContext
+from megatron.core.inference.contexts import BaseInferenceContext, StaticInferenceContext
 from megatron.core.inference.media_preprocessing import (
     dynamic_media_embedding_count_groups,
     dynamic_media_embedding_counts,
@@ -39,9 +39,28 @@ class VLMInferenceWrapper(MultimodalInferenceWrapperMixin, GPTInferenceWrapper):
         image_spec=_media_prompt_spec, video_spec=_media_prompt_spec
     )
 
-    def __init__(self, model, inference_context=None):
+    def __init__(self, model, inference_context: Optional[BaseInferenceContext] = None):
         super().__init__(model, inference_context)
+        # The dynamic engine never calls prep_model_for_inference, so reject unsupported
+        # models when the wrapper is built.
+        self._reject_mrope()
         self._cache_model_attributes()
+
+    def _reject_mrope(self):
+        """Reject mRoPE, whose three-axis positions LLaVA inference does not produce."""
+        try:
+            module = get_attr_wrapped_model(
+                self.model, "position_embedding_type", return_model_obj=True
+            )
+        except RuntimeError:
+            # Models without a position embedding type, such as MIMO, have no mRoPE to reject.
+            return
+        if module.position_embedding_type == "mrope":
+            raise NotImplementedError(
+                "LLaVA inference does not support mRoPE: media expansion produces scalar token "
+                "positions, but MultimodalRotaryEmbedding requires three-axis "
+                "temporal/height/width position IDs."
+            )
 
     def _cache_model_attributes(self):
         self._model_module = get_attr_wrapped_model(
@@ -80,6 +99,8 @@ class VLMInferenceWrapper(MultimodalInferenceWrapperMixin, GPTInferenceWrapper):
                 "Passing `prompts_tokens` is deprecated and this argument will be ignored."
                 "This parameter will be removed in `megatron-core` 0.13."
             )
+
+        self._reject_mrope()
 
         super().prep_model_for_inference()
 
