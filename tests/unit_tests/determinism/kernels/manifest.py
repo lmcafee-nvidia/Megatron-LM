@@ -106,6 +106,7 @@ class KernelEntry:
 # Test-file prefixes used below.
 K = "tests/unit_tests/determinism/kernels/"
 C = "tests/unit_tests/determinism/correctness/"
+MM = "tests/unit_tests/inference/test_multimodal_gpu.py"
 R = "tests/unit_tests/context_parallel/runtime/"
 
 KERNELS: Tuple[KernelEntry, ...] = (
@@ -462,6 +463,7 @@ KERNELS: Tuple[KernelEntry, ...] = (
             K + "test_te_wrappers.py",
             C + "test_fp8_determinism.py",
             K + "test_runtime_cp_attention.py",
+            MM,
             R + 'test_te_replay.py',
         ),
         kind="te-wrapper",
@@ -471,6 +473,8 @@ KERNELS: Tuple[KernelEntry, ...] = (
         "replayed through packed SelfAttention in test_runtime_cp_attention.py. "
         "Batch-invariant all-gather CP attention on FA4 (sbhd and thd) is replayed at CP2/CP4 "
         "in test_te_wrappers.py. "
+        "Splitting a fused norm+linear keeps its device, eval mode, parameters, and output, "
+        "and the lazy MLA latent-cache split replays exact media reuse. "
         "QB-capable TE routing replays probabilities, gradients, and atomic histograms.",
     ),
     KernelEntry(
