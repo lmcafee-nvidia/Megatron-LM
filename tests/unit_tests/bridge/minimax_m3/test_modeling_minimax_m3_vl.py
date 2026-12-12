@@ -15,7 +15,7 @@
 # Adapted from https://github.com/NVIDIA-NeMo/Megatron-Bridge/blob/98c67c6336235e790d7cd3c5b48b58f8b57baf32/tests/unit_tests/models/minimax_m3/test_modeling_minimax_m3_vl.py
 # Source license: Apache-2.0.
 
-from types import SimpleNamespace
+from types import MethodType, SimpleNamespace
 
 import pytest
 import torch
@@ -659,6 +659,7 @@ def test_token_ids_reach_gpt_preprocessing_in_static_batching_with_local_cuda_gr
             sequence_parallel=False,
         ),
     )
+    gpt._rotary_pos_emb_inputs = MethodType(GPTModel._rotary_pos_emb_inputs, gpt)
     inference_context = SimpleNamespace(
         is_static_batching=lambda: True, is_dynamic_batching=lambda: False, sequence_len_offset=3
     )
