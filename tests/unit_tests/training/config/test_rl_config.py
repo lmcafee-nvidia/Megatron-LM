@@ -273,6 +273,7 @@ BI_TRAINING = dict(
     expert_tensor_parallel_size=1,
     batch_invariant_peer_tp_size=None,
     moe_ep_invariant_combine=False,
+    peer_tp_features={},
     inference_shards=None,
     world_size=8,
 )
@@ -423,6 +424,59 @@ def test_batch_invariant_rl_rejects_rollouts_that_cannot_reproduce_training(
         _combine_ep(rl_kwargs, **training)
 
 
+# Features that main's TransformerConfig rejects when each rank holds several of the
+# lcm(TP, peer TP) shards. It checks only its own TP, training's, and rollout models copy its
+# config at their own TP: peer TP 2 gives training at TP 2 one shard per rank, rollouts at TP 1
+# two.
+PEER_TP_2 = dict(batch_invariant_peer_tp_size=2)
+MULTI_SHARD_FEATURES = [
+    "fp8",
+    "fp4",
+    "quant_recipe",
+    "delay_wgrad_compute",
+    "tp_comm_overlap",
+    "moe_shared_expert_overlap",
+]
+
+
+@pytest.mark.parametrize("feature", MULTI_SHARD_FEATURES)
+@pytest.mark.parametrize(
+    "rl_kwargs, training",
+    [
+        (dict(rl_inference_tensor_model_parallel_size=1), {}),
+        (dict(rl_inference_tensor_model_parallel_size=1), dict(num_moe_experts=None)),
+        (dict(), dict(inference_shards=_pools(2, 2, tp=1))),
+        # A prefill pool at TP 1 beside a decode pool at training's TP.
+        (
+            dict(),
+            dict(
+                inference_shards="tp=1,dp=4,ep=2,expt_tp=1,role=prefill+"
+                "tp=2,dp=2,ep=2,expt_tp=1,role=decode"
+            ),
+        ),
+    ],
+)
+def test_batch_invariant_rl_checks_peer_tp_features_at_each_rollout_tp(
+    rl_kwargs, training, feature
+):
+    _combine_ep(rl_kwargs, **training, **PEER_TP_2)
+    with pytest.raises(
+        ValueError,
+        match="Rollout models at TP 1 copy the training config: Matching peer TP 2 from "
+        f"tensor_model_parallel_size \\(1\\) is not supported with {feature} yet.",
+    ):
+        _combine_ep(rl_kwargs, **training, **PEER_TP_2, peer_tp_features={feature: True})
+
+
+@pytest.mark.parametrize("feature", MULTI_SHARD_FEATURES)
+def test_batch_invariant_rl_accepts_peer_tp_features_at_one_shard_per_rank(feature):
+    """Rollouts at training's TP hold one shard per rank, as training does."""
+    features = dict(**PEER_TP_2, peer_tp_features={feature: True})
+    assert _combine_ep({}, **features) == 2
+    assert _combine_ep(dict(rl_inference_tensor_model_parallel_size=2), **features) == 2
+    assert _combine_ep({}, inference_shards=_pools(2, 2), **features) == 2
+
+
 def test_validate_args_builds_the_combine_ep_into_the_training_config():
     """validate_args derives the combine EP, so the training config is built with it and every
     config copied from that one (rollout models, per-layer configs) carries it."""
@@ -456,6 +510,17 @@ def test_validate_args_builds_the_combine_ep_into_the_training_config():
         assert validate_args(parse_args()).batch_invariant_moe_combine_ep_size == 1
     with patch("sys.argv", argv + ["--moe-ep-invariant-combine"]):
         assert validate_args(parse_args()).batch_invariant_moe_combine_ep_size is None
+    # It also passes the features main checks against the peer TP: the rollouts run at
+    # training's TP 1, two of peer TP 2's shards per rank.
+    for flags, feature in [
+        (["--delay-wgrad-compute"], "delay_wgrad_compute"),
+        (["--te-precision-config-file", "recipe.yaml"], "quant_recipe"),
+    ]:
+        with (
+            patch("sys.argv", argv + ["--batch-invariant-peer-tp-size", "2"] + flags),
+            pytest.raises(ValueError, match=f"Rollout models at TP 1 .* with {feature} yet"),
+        ):
+            validate_args(parse_args())
 
 
 def test_validate_run_at_every_call_site():

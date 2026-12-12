@@ -333,6 +333,7 @@ class RLConfig:
         expert_tensor_parallel_size: int,
         batch_invariant_peer_tp_size: int | None,
         moe_ep_invariant_combine: bool,
+        peer_tp_features: dict[str, bool],
         inference_shards: str | None,
         world_size: int,
     ) -> int | None:
@@ -348,6 +349,10 @@ class RLConfig:
         * A TP size whose row-parallel GEMMs split their reduction differently from training's:
           into TP partials, or with batch_invariant_peer_tp_size (TE and inference-optimized
           linears) into lcm(TP, peer TP) shards.
+        * With batch_invariant_peer_tp_size, a rollout TP size whose ranks each hold several of
+          those shards, with a feature that layout does not support yet. peer_tp_features gives
+          the training config's flags for check_batch_invariant_peer_tp_features; rollout models
+          copy them, but TransformerConfig checks them only at training's TP size.
         * An expert-TP size other than training's: it sets how each expert's output projection
           splits its reduction, and neither option covers expert linears.
         * Without moe_ep_invariant_combine, inference-optimized MoE rollouts with expert TP > 1,
@@ -402,6 +407,20 @@ class RLConfig:
                 f"{rollout_tp}{peer_note}, so they cannot reproduce training's log-probs bit for "
                 f"bit. {remedy}"
             )
+        if batch_invariant_peer_tp_size is not None:
+            from megatron.core.transformer.transformer_config import (
+                check_batch_invariant_peer_tp_features,
+            )
+
+            for tp in rollout_tp:
+                try:
+                    check_batch_invariant_peer_tp_features(
+                        tp, batch_invariant_peer_tp_size, **peer_tp_features
+                    )
+                except ValueError as error:
+                    raise ValueError(
+                        f"Rollout models at TP {tp} copy the training config: {error}"
+                    ) from error
         if not num_moe_experts:
             return None
         rollout_expt_tp = sorted({expt_tp for _, _, expt_tp in layouts})
