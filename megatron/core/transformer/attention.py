@@ -1846,11 +1846,13 @@ class Attention(MegatronModule, TwoStageAttentionLayer, ABC):
 
         nvtx_range_push(suffix="core_attention")
         if tokens_as_batch:
-            # Core attention runs the tokens as a batch of length-1 sequences. hidden_states is
-            # the indexer input of DSA over GQA, which rules out sequence parallelism.
-            query, key, value, hidden_states = (
-                self._swap_tokens_and_batch(x) for x in (query, key, value, hidden_states)
-            )
+            # Core attention runs the tokens as a batch of length-1 sequences.
+            query, key, value = (self._swap_tokens_and_batch(x) for x in (query, key, value))
+            # hidden_states, the indexer input of DSA over GQA, joins them only when it holds
+            # every token. Sequence parallelism leaves each rank a share, which DSA over GQA
+            # rejects outside dynamic batching; in its token layout, the share fails that check.
+            if hidden_states.size(0) == key.size(1):
+                hidden_states = self._swap_tokens_and_batch(hidden_states)
         core_attention_extra_kwargs = self._get_core_attention_extra_kwargs(
             hidden_states=hidden_states,
             query=query,

@@ -5657,6 +5657,19 @@ class TestMTPDraftStepRequestIsolation:
                     msg=lambda m: f"depth {depth}, request {i}: batched != alone\n{m}",
                 )
 
+    def test_dsa_gqa_draft_rejects_sequence_parallelism(self):
+        """DSA over GQA supports sequence parallelism in dynamic batching only, so its own check
+        rejects a context-free draft under it, even when each rank holds one token."""
+        if Utils.world_size < 2:
+            pytest.skip("TP=2 requires at least 2 ranks")
+        model = self._build_model("dsa_gqa", tp=2)
+        hidden, tokens = self._inputs(seed=1)
+        with torch.inference_mode(), InferenceMode.active():
+            # Four requests give each rank two tokens; one request, padded to two, gives one.
+            for num_requests in (self.NUM_REQUESTS, 1):
+                with pytest.raises(NotImplementedError, match="sequence parallelism"):
+                    self._draft(model, hidden[:num_requests], tokens[:, :num_requests])
+
     @pytest.mark.parametrize("model_type", ["gpt", "mla", "mamba", "gdp", "kda", "gdn2", "dsa_gqa"])
     def test_graphed_draft_step(self, model_type):
         """The draft steps capture into a CUDA graph, as the engine captures them, which needs
