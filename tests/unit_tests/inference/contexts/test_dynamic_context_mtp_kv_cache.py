@@ -150,6 +150,9 @@ class TestMtpKvCacheGating:
             {"mtp_layer_type_list": [Symbols.MAMBA, Symbols.MLP]},
             {"mtp_layer_type_list": [Symbols.ATTENTION, Symbols.ATTENTION]},
             {"mtp_layer_type_list": [Symbols.MAMBA]},
+            {"mtp_layer_type_list": [Symbols.KDA, Symbols.ATTENTION]},
+            {"mtp_layer_type_list": [Symbols.ATTENTION, Symbols.KDA]},
+            {"mtp_layer_type_list": [Symbols.ATTENTION, Symbols.CSA]},
             # MLA heads of more than one layer drafting their own depth.
             {"multi_latent_attention": True, "mtp_use_repeated_layer": False, "mtp_num_layers": 2},
             # DSA keeps indexer keys, which the plane does not hold.
@@ -165,6 +168,9 @@ class TestMtpKvCacheGating:
             "recurrent-mlp",
             "two-attentions",
             "recurrent",
+            "kda-attention",
+            "attention-kda",
+            "attention-dsv4",
             "mla-per-depth",
             "hybrid-dsa",
         ],
@@ -212,11 +218,14 @@ class TestMtpKvCacheGating:
             model_config, mtp_layer_type_list=None, num_speculative_tokens=2
         )
 
-    def test_enabled_for_hybrid_main_decoder_with_attention_mtp_head(self):
+    @pytest.mark.parametrize(
+        "mtp_layer_type_list",
+        [[Symbols.ATTENTION, Symbols.MLP], [Symbols.MOE, Symbols.ATTENTION]],
+        ids=["attention-mlp", "moe-attention"],
+    )
+    def test_enabled_for_hybrid_main_decoder_with_attention_mtp_head(self, mtp_layer_type_list):
         """The gate is on the MTP head, not the main decoder: a hybrid backbone is fine."""
-        context = _make_context(
-            is_hybrid_model=True, mtp_layer_type_list=[Symbols.ATTENTION, Symbols.MLP]
-        )
+        context = _make_context(is_hybrid_model=True, mtp_layer_type_list=mtp_layer_type_list)
         assert context.enable_mtp_kv_cache is True
 
     def test_draft_kv_plane_follows_the_hybrid_attention_planes(self):

@@ -68,13 +68,19 @@ class MTPContextMixin:
                 and getattr(model_config, "experimental_attention_variant", None) is not None
             )
 
-        # The reserved slot holds one layer's KV, so a head with a second attention layer would
-        # have both depths read and write the same plane.
+        # The reserved slot holds one layer's KV, so the head may have exactly one attention layer
+        # that uses it, and otherwise only MLP and MoE layers, which keep no state. A second
+        # attention layer would have both depths read and write the same plane, and any other
+        # mixer (Mamba, GDN, KDA, DSv4 attention, or one added later) drafts without the
+        # context, which holds no draft state for it.
+        stateless = (Symbols.MLP, Symbols.MOE)
         num_attention = sum(t in Symbols.KV_CACHE_LAYERS for t in mtp_layer_type_list)
-        has_recurrent = any(t in Symbols.RECURRENT_STATE_LAYERS for t in mtp_layer_type_list)
+        only_plane_attention_and_stateless = all(
+            t in Symbols.KV_CACHE_LAYERS or t in stateless for t in mtp_layer_type_list
+        )
         # With MLA, that layer must be plain MLA (not DSA), for the same reason.
         is_plain_attention = not multi_latent_attention or Symbols.MLA in mtp_layer_type_list
-        return num_attention == 1 and not has_recurrent and is_plain_attention
+        return num_attention == 1 and only_plane_attention_and_stateless and is_plain_attention
 
     def _mtp_initialize_kv_cache(
         self, model_config, mtp_layer_type_list: Optional[List[str]]
