@@ -690,7 +690,9 @@ class DSGQACoreAttention(MegatronModule):
         """Run DSA over the grouped-query Q/K/V, returning attention output and indexer loss."""
         assert attention_bias is None, "attention_bias is not supported for DSA-GQA."
         assert packed_seq_params is None, "Packed sequence is not supported for DSA-GQA."
-        if key.size(0) != hidden_states.size(0):
+        # Compare the batch too: a context-free MTP draft runs its tokens as a batch, so a rank's
+        # sequence-parallel share of one token per rank matches the keys' length-1 sequences.
+        if key.shape[:2] != hidden_states.shape[:2]:
             if self.config.sequence_parallel:
                 raise NotImplementedError(
                     "DSA-GQA supports sequence parallelism in dynamic-batching inference only; "
