@@ -5648,8 +5648,13 @@ class TestMTPDraftStepRequestIsolation:
 
         self._assert_last_request_unmoved(batched, replaced)
         for depth in range(self.MTP_DEPTHS):
-            # Different GEMM shapes and kernels round bf16 differently.
-            atol = 2e-2 * batched[depth].abs().max().item()
+            # Batched and alone, a request runs different GEMM shapes and kernels (for a
+            # recurrent mixer, its one-step kernel against its chunked one), which round bf16
+            # differently: by up to about 2% of the largest logit at one depth. Each depth starts
+            # from the previous depth's hidden state, which already carries that difference, so
+            # allow 2% per depth so far. A leak moves most logits by a large part of their
+            # spread, whose std is about a third of the largest logit: far beyond this.
+            atol = 2e-2 * (depth + 1) * batched[depth].abs().max().item()
             for i in range(self.NUM_REQUESTS):
                 torch.testing.assert_close(
                     batched[depth][i],
