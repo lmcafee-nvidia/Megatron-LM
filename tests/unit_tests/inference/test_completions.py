@@ -16,6 +16,9 @@ from megatron.core.inference.text_generation_server.dynamic_text_gen_server.endp
     unwrap_batch,
     validate_offload_params,
 )
+from megatron.core.inference.text_generation_server.dynamic_text_gen_server.endpoints.completions import (
+    _completions_logprobs,
+)
 from tests.unit_tests.inference.test_endpoints_common import (
     BODIES,
     CHAT_PATH,
@@ -443,6 +446,19 @@ async def test_completions_response_format(
     }
     # The per-prompt SamplingParams copies must not re-feed the derived, deprecated mirror field.
     assert not [w for w in recwarn if "return_prompt_top_n_logprobs" in str(w.message)]
+
+
+@pytest.mark.parametrize("tokenizer_name", ["sentencepiece_tokenizer", "byte_level_tokenizer"])
+def test_completions_logprob_tokens_are_the_text_each_token_adds(request, tokenizer_name):
+    """A SentencePiece piece keeps its space, and the token that completes a character split
+    across tokens gives the whole character, so the strings join to the text."""
+    tokenizer = request.getfixturevalue(tokenizer_name)
+    generated = tokenizer.tokenize(" true \U0002070e")
+    reply = completed_reply("req-0", [], generated, generated_log_probs=[-0.5] * len(generated))
+
+    logprobs = _completions_logprobs(reply, tokenizer, echo=False)
+
+    assert logprobs["tokens"] == [" true", " ", "", "", "", "\U0002070e"]
 
 
 @pytest.mark.asyncio

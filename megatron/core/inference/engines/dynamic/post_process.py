@@ -12,7 +12,7 @@ from megatron.core.inference.inference_request import (
     DynamicInferenceRequestRecord,
     Status,
 )
-from megatron.core.inference.utils import top_n_logprobs_by_text
+from megatron.core.inference.utils import LOGPROB_TOKEN_CONTEXT, top_n_logprobs_by_text
 from megatron.core.utils import internal_api
 
 from .requests import RequestEntry
@@ -42,6 +42,8 @@ class StepPostProcessingMixin:
             if request.sampling_params.top_n_logprobs > 0:
                 if request.prompt_top_n_logprobs is None:
                     request.prompt_top_n_logprobs = []
+                # Like computed prompt rows (`_process_request_outputs`), the candidates are
+                # read without the prompt tokens before them, which are on the GPU.
                 tokenizer = self.controller.tokenizer
                 for values, token_ids in zip(top_n_log_probs.tolist(), top_n_token_ids.tolist()):
                     request.prompt_top_n_logprobs.append(
@@ -568,12 +570,6 @@ class StepPostProcessingMixin:
 
                 # Process each token's top-n logprobs
                 for top_n_values, top_n_indices in top_n_data_list:
-                    logit_dict = top_n_logprobs_by_text(
-                        self.controller.tokenizer,
-                        top_n_values.cpu().tolist(),
-                        top_n_indices.cpu().tolist(),
-                    )
-
                     # Simple decision: check total count accumulated so far
                     total_accumulated = len(request.prompt_top_n_logprobs) + len(
                         request.generated_top_n_logprobs
@@ -581,10 +577,28 @@ class StepPostProcessingMixin:
 
                     # If skip_prompt_log_probs is False and we haven't reached prompt end,
                     # append to prompt_top_n_logprobs. Otherwise append to generated_top_n_logprobs.
-                    if (
+                    is_prompt_row = (
                         not request.sampling_params.skip_prompt_log_probs
                         and total_accumulated < prompt_length - 1
-                    ):
+                    )
+
+                    # A generated row's candidates are read after the tokens generated before
+                    # it, so one that completes a character gives the whole character. A prompt
+                    # row's are read without the tokens before them, which are on the GPU.
+                    row = len(request.generated_top_n_logprobs)
+                    preceding_tokens = (
+                        None
+                        if is_prompt_row
+                        else request.generated_tokens[max(0, row - LOGPROB_TOKEN_CONTEXT) : row]
+                    )
+                    logit_dict = top_n_logprobs_by_text(
+                        self.controller.tokenizer,
+                        top_n_values.cpu().tolist(),
+                        top_n_indices.cpu().tolist(),
+                        preceding_tokens,
+                    )
+
+                    if is_prompt_row:
                         request.prompt_top_n_logprobs.append(logit_dict)
                     else:
                         request.generated_top_n_logprobs.append(logit_dict)

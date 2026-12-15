@@ -11,6 +11,7 @@ import uuid
 from collections.abc import Iterable
 
 from megatron.core.inference.inference_request import unwrap_serialized_tensors
+from megatron.core.inference.utils import LOGPROB_TOKEN_CONTEXT, logprob_token_texts
 
 from .endpoints.common import generation_finish_reason
 
@@ -61,12 +62,13 @@ def _top_logprob_entries(top_logprobs):
     ]
 
 
-def _token_logprobs(tokenizer, token_ids, log_probs, top_log_probs, chat, start_offset):
+def _token_logprobs(
+    tokenizer, token_ids, log_probs, top_log_probs, chat, start_offset, preceding_token_ids=None
+):
     entries = []
     offsets = []
     offset = start_offset
-    for i, token_id in enumerate(token_ids):
-        token = tokenizer.detokenize([token_id])
+    for i, token in enumerate(logprob_token_texts(tokenizer, token_ids, preceding_token_ids)):
         token_top_logprobs = (
             top_log_probs[i] if top_log_probs is not None and i < len(top_log_probs) else None
         )
@@ -95,7 +97,7 @@ def _token_logprobs(tokenizer, token_ids, log_probs, top_log_probs, chat, start_
 
 def _prompt_logprobs(tokenizer, token_ids, log_probs, top_log_probs):
     token_ids = list(token_ids or [])
-    tokens = [tokenizer.detokenize([token_id]) for token_id in token_ids]
+    tokens = logprob_token_texts(tokenizer, token_ids)
     token_logprobs = [None] + json_safe_logprobs(log_probs or [])
     token_logprobs = token_logprobs[: len(tokens)]
     token_logprobs.extend([None] * (len(tokens) - len(token_logprobs)))
@@ -390,6 +392,8 @@ async def openai_stream(
                 state["echo_sent"] = True
 
             if new_tokens:
+                # The tokens before this chunk's, which may begin a character that it completes.
+                preceding_tokens = state["tokens"][-LOGPROB_TOKEN_CONTEXT:]
                 state["tokens"].extend(new_tokens)
                 state["log_probs"].extend(new_log_probs)
                 state["top_log_probs"].extend(new_top_log_probs)
@@ -397,7 +401,13 @@ async def openai_stream(
                 delta = state["detokenizer"].update(new_tokens)
                 logprobs = (
                     _token_logprobs(
-                        tokenizer, new_tokens, new_log_probs, new_top_log_probs, chat, start_offset
+                        tokenizer,
+                        new_tokens,
+                        new_log_probs,
+                        new_top_log_probs,
+                        chat,
+                        start_offset,
+                        preceding_tokens,
                     )
                     if return_log_probs
                     else None

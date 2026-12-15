@@ -29,7 +29,7 @@ from megatron.core.inference.inference_request import (
     prepare_multimodal_data,
 )
 from megatron.core.inference.media_preprocessing import get_media_token_ids, resolve_media_token_id
-from megatron.core.inference.utils import model_eos_token_ids
+from megatron.core.inference.utils import logprob_token_texts, model_eos_token_ids
 from megatron.core.tokenizers.text.parsers import PARSER_MAPPING
 
 from ..incremental_detokenizer import (
@@ -1186,7 +1186,7 @@ def _logprob_token(token, logprob, top_logprobs=None):
 def _chat_logprobs_content(result, tokenizer):
     """The `logprobs.content` list for one choice; non-finite logprobs are clamped for JSON."""
     token_logprobs = json_safe_logprobs(result.get("generated_log_probs") or [])
-    tokens = [tokenizer.detokenize([tok]) for tok in result["generated_tokens"]]
+    tokens = logprob_token_texts(tokenizer, result["generated_tokens"])
     generated_top_n_logprobs = json_safe_top_n_logprobs(
         result.get("generated_top_n_logprobs") or []
     )

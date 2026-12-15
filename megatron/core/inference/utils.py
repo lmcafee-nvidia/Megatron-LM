@@ -5,6 +5,7 @@ import contextlib
 import gc
 import logging
 import multiprocessing
+import os
 import sys
 import weakref
 from importlib.metadata import PackageNotFoundError, version
@@ -18,6 +19,108 @@ try:
     FLASHINFER_JIT_CACHE_VERSION = version("flashinfer-jit-cache")
 except PackageNotFoundError:
     FLASHINFER_JIT_CACHE_VERSION = None
+
+# SentencePiece writes the space before a word as "▁" (U+2581) in its vocabulary pieces.
+_SPACE_MARKER = "\u2581"
+# A UTF-8 character has at most four bytes, so the token that completes one needs at most the
+# four tokens before it (vLLM reads as many).
+LOGPROB_TOKEN_CONTEXT = 4
+
+
+def logprob_token_text(
+    tokenizer: Any, token_id: int, preceding_token_ids: Optional[list[int]] = None
+) -> str:
+    """Return the text a token adds, for the token strings of log-prob outputs.
+
+    The token is decoded alone, which loses text in two cases that this repairs as vLLM does:
+
+    - A SentencePiece piece keeps the spaces its leading "▁" markers stand for. Decoded alone,
+      the piece starts the text, whose first space the decoder strips, so "▁true" would read
+      "true", like the piece "true".
+    - A token that holds part of a character split across tokens decodes alone to U+FFFD. It
+      gives "" until the token that completes the character, which gives the whole character.
+
+    Other tokens, such as those of gpt2's byte-level BPE, keep the text they decode to alone.
+
+    Args:
+        tokenizer: Tokenizer that supplies ``detokenize``.
+        token_id: The token.
+        preceding_token_ids: The tokens before it, oldest first, of which only the last
+            ``LOGPROB_TOKEN_CONTEXT`` are read. A token that completes a character needs them.
+
+    Returns:
+        The token's text.
+    """
+    text = tokenizer.detokenize([token_id])
+    if text.endswith("\ufffd"):
+        context = list((preceding_token_ids or [])[-LOGPROB_TOKEN_CONTEXT:])
+        return _completed_character_text(tokenizer, token_id, context)
+    return _with_leading_spaces(tokenizer, token_id, text)
+
+
+def logprob_token_texts(
+    tokenizer: Any, token_ids: list[int], preceding_token_ids: Optional[list[int]] = None
+) -> list[str]:
+    """Return the text each of consecutive tokens adds, as `logprob_token_text` gives it.
+
+    Args:
+        tokenizer: Tokenizer that supplies ``detokenize``.
+        token_ids: The tokens, in order.
+        preceding_token_ids: The tokens before the first one, oldest first, of which only the
+            last ``LOGPROB_TOKEN_CONTEXT`` are read.
+
+    Returns:
+        One text per token.
+    """
+    tokens = list((preceding_token_ids or [])[-LOGPROB_TOKEN_CONTEXT:]) + list(token_ids)
+    first = len(tokens) - len(token_ids)
+    return [
+        logprob_token_text(tokenizer, tokens[i], tokens[max(0, i - LOGPROB_TOKEN_CONTEXT) : i])
+        for i in range(first, len(tokens))
+    ]
+
+
+def _with_leading_spaces(tokenizer: Any, token_id: int, text: str) -> str:
+    """Restore the spaces of a piece's leading "▁" markers that its lone decode stripped."""
+    ids_to_tokens = getattr(getattr(tokenizer, "_tokenizer", None), "ids_to_tokens", None)
+    try:
+        pieces = ids_to_tokens([token_id]) if ids_to_tokens is not None else None
+    except (NotImplementedError, TypeError):
+        # A library that cannot name its pieces, such as SFTTokenizer, whose ids_to_tokens
+        # takes no ids.
+        pieces = None
+    piece = pieces[0] if isinstance(pieces, list) and pieces else None
+    if not isinstance(piece, str) or text.startswith(_SPACE_MARKER):
+        # No vocabulary piece, or a decoder that keeps the marker as text.
+        return text
+    word = piece.lstrip(_SPACE_MARKER)
+    markers = len(piece) - len(word)
+    if markers == 0 or (word and not text):
+        # No marker, or a special token that the decoder drops.
+        return text
+    missing = markers - (len(text) - len(text.lstrip(" ")))
+    return " " * missing + text if missing > 0 else text
+
+
+def _completed_character_text(tokenizer: Any, token_id: int, context: list[int]) -> str:
+    """Return what a token that decodes alone to U+FFFD adds after ``context``.
+
+    It completes a character if it decodes after the last few context tokens to text that no
+    longer ends in U+FFFD. It then adds that text after the context's own text, less the
+    context's trailing tokens that decode alone to U+FFFD: they gave "" while the character was
+    incomplete, so their part of it is this token's. Otherwise it adds "".
+    """
+    for start in range(len(context) - 1, -1, -1):
+        window = context[start:]
+        text = tokenizer.detokenize(window + [token_id])
+        if text.endswith("\ufffd"):
+            continue
+        clean = len(window)
+        while clean and tokenizer.detokenize([window[clean - 1]]).endswith("\ufffd"):
+            clean -= 1
+        prefix = tokenizer.detokenize(window[:clean]) if clean else ""
+        return text[len(os.path.commonprefix([prefix, text])) :]
+    return ""
 
 
 def detokenize_tokens(
@@ -51,26 +154,32 @@ def detokenize_tokens(
 
 
 def top_n_logprobs_by_text(
-    tokenizer: Any, logprobs: list[float], token_ids: list[int]
+    tokenizer: Any,
+    logprobs: list[float],
+    token_ids: list[int],
+    preceding_token_ids: Optional[list[int]] = None,
 ) -> dict[str, float]:
     """Key one position's top-n log-probs by each candidate token's text.
 
-    Distinct tokens can decode to the same text, such as partial UTF-8 bytes that each
-    decode to U+FFFD, or a word with and without a leading-space marker that the decoder
-    strips. Such a text keeps the highest log-prob of its tokens (the earlier one on a tie),
-    as vLLM's completions endpoint does, so a less likely token never replaces it.
+    A candidate's text is what it adds after the tokens before it (`logprob_token_text`).
+    Distinct tokens can still give the same text, such as partial UTF-8 bytes that complete no
+    character and each give "". Such a text keeps the highest log-prob of its tokens (the
+    earlier one on a tie), as vLLM's completions endpoint does, so a less likely token never
+    replaces it.
 
     Args:
         tokenizer: Tokenizer that supplies ``detokenize``.
         logprobs: The candidates' log-probs.
         token_ids: The candidates' token IDs, aligned with ``logprobs``.
+        preceding_token_ids: The tokens before the position, oldest first, of which only the
+            last ``LOGPROB_TOKEN_CONTEXT`` are read.
 
     Returns:
         Each distinct candidate text's log-prob, in the order the texts first appear.
     """
     by_text = {}
     for logprob, token_id in zip(logprobs, token_ids):
-        text = tokenizer.detokenize([token_id])
+        text = logprob_token_text(tokenizer, token_id, preceding_token_ids)
         if text not in by_text or logprob > by_text[text]:
             by_text[text] = logprob
     return by_text

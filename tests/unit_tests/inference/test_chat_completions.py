@@ -39,6 +39,7 @@ from megatron.core.inference.text_generation_server.dynamic_text_gen_server.endp
     chat_completions as chat_completions_module,
 )
 from megatron.core.inference.text_generation_server.dynamic_text_gen_server.endpoints.chat_completions import (
+    _chat_logprobs_content,
     _coerce_to_token_id_list,
     _expanded_prefix_stitching_metadata,
     _extract_media_url_bytes,
@@ -1957,6 +1958,20 @@ async def test_chat_warns_when_generation_log_probs_are_missing(
 
     assert response.status_code == 200, await response.get_data(as_text=True)
     assert ("Generation log probs is None" in caplog.text) is warns
+
+
+@pytest.mark.parametrize("tokenizer_name", ["sentencepiece_tokenizer", "byte_level_tokenizer"])
+def test_chat_logprob_tokens_and_bytes_are_what_each_token_adds(request, tokenizer_name):
+    """A SentencePiece piece keeps its space, and the token that completes a character split
+    across tokens gives the whole character, so the entries' bytes join to the text's."""
+    tokenizer = request.getfixturevalue(tokenizer_name)
+    generated = tokenizer.tokenize(" true \U0002070e")
+    reply = completed_reply("chat-0", [], generated, generated_log_probs=[-0.5] * len(generated))
+
+    content = _chat_logprobs_content(reply, tokenizer)
+
+    assert [entry["token"] for entry in content] == [" true", " ", "", "", "", "\U0002070e"]
+    assert b"".join(bytes(entry["bytes"]) for entry in content) == " true \U0002070e".encode()
 
 
 # The registered parsers end to end: with the model's text fixed, the message is whatever the
