@@ -13,7 +13,8 @@ implementation:
   `super_v3_reasoning_parser.py`/`ultra_v3_reasoning_parser.py` (from
   huggingface.co/nvidia/NVIDIA-Nemotron-3-{Super,Ultra}-*), which swaps all text
   into content when `final_content is None` and either `enable_thinking is False`
-  or `force_nonempty_content is True`.
+  or `force_nonempty_content is True`. vLLM's `NemotronV3Parser`
+  (`vllm/parser/nemotron_v3.py`) also swaps when the content is only whitespace.
 
 """
 
@@ -116,6 +117,24 @@ def test_nemotron_v3_partial_parse_keeps_reasoning_an_answer_may_follow(text, ch
         {"reasoning": "reason"},
     )
     assert parse(text, chat_template_kwargs=chat_template_kwargs) == ("reason", {})
+
+
+@pytest.mark.parametrize(
+    "text,chat_template_kwargs",
+    [
+        # A reply cut by the token limit right after the model closed its reasoning.
+        ("reason</think>\n", {"force_nonempty_content": True}),
+        ("reason</think>   ", {"enable_thinking": False}),
+    ],
+    ids=["force-nonempty", "thinking-disabled"],
+)
+def test_nemotron_v3_whitespace_only_content_is_no_content(text, chat_template_kwargs):
+    """Only whitespace after `</think>` is no answer, so the reasoning becomes the
+    content, as in vLLM's Nemotron 3 parser."""
+    assert NemotronV3ReasoningParser.parse(text, chat_template_kwargs=chat_template_kwargs) == (
+        "reason",
+        {},
+    )
 
 
 def test_parser_mapping_registers_nemotron_v3_reasoning():
