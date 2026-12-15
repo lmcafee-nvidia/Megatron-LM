@@ -340,6 +340,32 @@ class TestInferenceConfig:
 
         assert inference_config.gc_mode == "default"
 
+    def test_max_top_n_logprobs_flag_reaches_runtime_config(self):
+        """Ensure --inference-dynamic-batching-max-top-n-logprobs defaults to 20, maps onto
+        InferenceConfig and is validated."""
+        assert InferenceConfig().max_top_n_logprobs == 20
+        with pytest.raises(ValueError, match="max_top_n_logprobs must be non-negative"):
+            InferenceConfig(max_top_n_logprobs=-1)
+        parser = _add_inference_args(ArgumentParser())
+        assert parser.parse_args([]).inference_dynamic_batching_max_top_n_logprobs == 20
+        args = parser.parse_args(["--inference-dynamic-batching-max-top-n-logprobs", "128"])
+        model = SimpleNamespace(
+            position_embedding_type="rope",
+            max_sequence_length=4096,
+            pg_collection="pg",
+            decoder=SimpleNamespace(layer_type_list=None),
+            config=SimpleNamespace(inference_cuda_graph_scope=InferenceCudaGraphScope.none),
+        )
+        setup_config = InferenceSetupConfig(
+            inference_dynamic_batching_max_top_n_logprobs=(
+                args.inference_dynamic_batching_max_top_n_logprobs
+            )
+        )
+
+        inference_config = setup_config.to_inference_config(model=model, verbose=False)
+
+        assert inference_config.max_top_n_logprobs == 128
+
     def test_inference_setup_config_maps_disaggregation_fields(self):
         """Ensure declarative inference config maps disaggregation fields."""
         model = SimpleNamespace(

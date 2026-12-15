@@ -175,6 +175,13 @@ class InferenceSetupConfig:
     sampled-token and top-N log-probs. Prompt log-probs, including prompt top-N, are always
     raw."""
 
+    inference_dynamic_batching_max_top_n_logprobs: int = 20
+    """The largest top_n_logprobs (HTTP `logprobs` / `top_logprobs`) a request may ask for; the
+    engine fails a request asking for more, and the HTTP server answers it with 400. Each step
+    takes a top-k at the largest over every row it scores, and pinned host buffers of
+    max_tokens * n * 12 bytes are kept for the largest n served. Defaults to 20, OpenAI's
+    maximum `top_logprobs`."""
+
     # ---------------- CUDA graphs ----------------
 
     decode_only_cuda_graphs: bool = False
@@ -521,5 +528,6 @@ class InferenceSetupConfig:
             offset_sampling_seed_by_dp_rank=self.offset_sampling_seed_by_dp_rank,
             async_sched_mode=AsyncScheduleMode(self.inference_dynamic_batching_async_sched_mode),
             logprobs_mode=self.inference_dynamic_batching_logprobs_mode,
+            max_top_n_logprobs=self.inference_dynamic_batching_max_top_n_logprobs,
             gc_mode=self.inference_gc_mode,
         )

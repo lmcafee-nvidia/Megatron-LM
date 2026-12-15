@@ -420,7 +420,7 @@ asyncio.run(main())
 | `detokenize_stop_sequence` | Keep the stop word and EOD in `generated_text` |
 | `return_log_probs` | Return prompt and generated log-probs |
 | `skip_prompt_log_probs` | Skip prompt log-probs (only generated) |
-| `top_n_logprobs` | Return top-N log-probs per position |
+| `top_n_logprobs` | Return top-N log-probs per position. At most `InferenceConfig.max_top_n_logprobs` (20 by default); a larger value fails the request (HTTP 400) |
 | `return_segments` | Return per-token detokenized segments |
 | `return_prompt_tokens` | Echo `prompt_tokens` back in the response. **Defaults to `False`** |
 | `add_BOS` | Prepend BOS when tokenizing |
@@ -507,6 +507,7 @@ used fields:
 | `async_sched_mode` | `'async'` (default) or `'legacy'`. Refer to [Async Scheduling](#async-scheduling) |
 | `sampling_backend` | `'torch'` (default) or `'flashinfer'` |
 | `logprobs_mode` | `'raw_logprobs'` (default) or `'processed_logprobs'` |
+| `max_top_n_logprobs` | Largest `top_n_logprobs` a request may ask for (default `20`, OpenAI's maximum `top_logprobs`); the engine fails a larger request when it is added. Each step takes a top-k at the batch's largest `top_n_logprobs`, and pinned host buffers of `max_tokens * top_n_logprobs * 12` bytes are kept for the largest served, so raise it only as far as you need (CLI: `--inference-dynamic-batching-max-top-n-logprobs`) |
 | `materialize_only_last_token_logits` | Set `False` when returning *prompt* log-probs |
 | `mamba_inference_state_config`, `mamba_memory_ratio` | Hybrid, Mamba, GDN, or GDP model state. The state config also carries the conv and SSM state dtypes |
 | `kv_cache_management_mode`, `unified_memory_level`, `static_kv_memory_pointers` | Suspend or resume memory handling (`persist` / `offload` / `recompute`). `static_kv_memory_pointers` keeps captured CUDA graphs valid across a suspend/resume cycle so they do not need recapture |

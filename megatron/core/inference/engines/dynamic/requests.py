@@ -416,6 +416,19 @@ class RequestIntakeMixin:
                         f"vocabulary size {self.controller.vocab_size}",
                     )
                 )
+            # Below it, a large n slows every step of the batch (a top-k at n over each row it
+            # scores) and grows pinned host buffers of max_tokens * n * 12 bytes, kept for the
+            # engine's life.
+            elif request.sampling_params.top_n_logprobs > self.context.config.max_top_n_logprobs:
+                request.status = Status.FAILED
+                request.add_event_error_nontransient(
+                    InvalidRequestError(
+                        request_id,
+                        f"top_n_logprobs {request.sampling_params.top_n_logprobs} exceeds the "
+                        f"engine's limit of {self.context.config.max_top_n_logprobs} "
+                        "(max_top_n_logprobs)",
+                    )
+                )
         if (
             request.sampling_params.return_log_probs
             and not request.sampling_params.skip_prompt_log_probs
