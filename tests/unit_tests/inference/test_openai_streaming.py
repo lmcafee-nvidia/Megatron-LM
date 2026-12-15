@@ -500,6 +500,37 @@ def test_streaming_chat_parser_streams_nemotron_v3_answer_after_reasoning(
     assert "".join(delta.get("content", "") for delta in deltas) == "answer"
 
 
+@pytest.mark.parametrize(
+    ("chat_template_kwargs", "streamed_reasoning"),
+    [
+        # The reasoning streams while an answer may follow; the final frame sends it as content.
+        ({"force_nonempty_content": True}, "reason"),
+        # Text outside `<think>` with thinking disabled is the answer, so it streams as content.
+        ({"enable_thinking": False}, ""),
+    ],
+    ids=["force-nonempty", "thinking-disabled"],
+)
+def test_streaming_chat_parser_replaces_whitespace_only_nemotron_v3_answer(
+    chat_template_kwargs, streamed_reasoning
+):
+    def parse(text, finished=False):
+        return NemotronV3ReasoningParser.parse(
+            text, chat_template_kwargs=chat_template_kwargs, finished=finished
+        )
+
+    parser = StreamingChatParser(parse)
+    text, deltas = "", []
+    for token in ["reason", "</think>", "\n"]:
+        text += token
+        deltas.extend(parser.parse(text))
+    deltas.extend(parser.parse(text, finished=True))
+
+    # Only whitespace follows `</think>`, so the content is the reasoning, streamed or not.
+    assert "".join(delta.get("content", "") for delta in deltas) == "reason"
+    assert "".join(delta.get("reasoning_content", "") for delta in deltas) == streamed_reasoning
+    assert parse(text, finished=True) == ("reason", {})
+
+
 # ByteFallback: a prompt ending in the byte pieces of é, then 中 cut to its first byte.
 @pytest.mark.parametrize("prompt,text", [("", "😀 café"), ("say hé", "中"), ("say hé", "中 world")])
 def test_huggingface_fast_incremental_detokenizer_preserves_utf8_boundaries(prompt, text):
