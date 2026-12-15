@@ -1609,6 +1609,13 @@ _FTP_IMAGE = {"type": "image_url", "image_url": {"url": "ftp://example.com/a.png
         pytest.param({**CHAT_BODY, "top_k": [1]}, {}, 400, NOT_AN_INT_ERROR, id="top-k-list"),
         pytest.param({**CHAT_BODY, "n": 0}, {}, 400, "'n' must be at least 1", id="zero-choices"),
         pytest.param(
+            {**CHAT_BODY, "reasoning_effort": "extra_high"},
+            {},
+            400,
+            "'reasoning_effort' must be one of: none, minimal, low, medium, high, xhigh, max",
+            id="unknown-reasoning_effort",
+        ),
+        pytest.param(
             {"messages": [{"role": "user", "content": [_FTP_IMAGE]}]},
             {},
             400,
@@ -1688,6 +1695,27 @@ async def test_chat_template_comes_from_the_server_never_the_request(server_temp
     assert (kwargs["tokenize"], kwargs["add_generation_prompt"]) == (True, True)
     # Tools reach the template with the parameters it expects.
     assert kwargs["tools"][0]["function"]["parameters"] == {"type": "object", "properties": {}}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("effort", ["none", "high"])
+async def test_reasoning_effort_reaches_the_chat_template(effort):
+    """As in vLLM, the template gets the effort as a variable and decides what it means."""
+    tokenizer = _RecordingTokenizer()
+    app = build_app(CHAT_PATH, ReplyingClient(), tokenizer=tokenizer)
+
+    for extra in ({}, {"chat_template_kwargs": {"reasoning_effort": "low"}}):
+        response = await app.test_client().post(
+            CHAT_PATH, json={**CHAT_BODY, "reasoning_effort": effort, **extra}
+        )
+        assert response.status_code == 200, await response.get_data(as_text=True)
+
+    (_, kwargs), (_, kwargs_with_effort) = tokenizer.template_calls
+    assert kwargs.get("reasoning_effort") == effort
+    # Nothing else is derived from it: "none" does not set enable_thinking.
+    assert "enable_thinking" not in kwargs
+    # A value in chat_template_kwargs takes precedence.
+    assert kwargs_with_effort["reasoning_effort"] == "low"
 
 
 @pytest.mark.asyncio

@@ -779,7 +779,10 @@ INFO:hypercorn.error:Running on http://127.0.0.1:5000 (CTRL + C to quit)
 ```
 
 Then query it with any OpenAI-compatible client. Chat templates, tool calling,
-and reasoning parsers are supported.
+and reasoning parsers are supported. A chat request's `reasoning_effort` (`none`,
+`minimal`, `low`, `medium`, `high`, `xhigh` or `max`) reaches the chat template
+as its `reasoning_effort` variable, unless `chat_template_kwargs` sets one; a
+template that does not use the variable ignores it.
 
 ```bash
 # Completions
@@ -1203,14 +1206,21 @@ is the opposite of the `MegatronLLM` constructor default.
   Clients may pass any `model` value. It is ignored.
 - **HTTP streaming requires a Hugging Face fast tokenizer**; other tokenizers get
   an HTTP 400.
-- **Some OpenAI request fields are not implemented, and get an HTTP 400** unless
-  omitted, null, or set to the value that changes nothing: `min_p` and the
-  presence and frequency penalties (`0`), `repetition_penalty` (`1`), `logit_bias`
-  (`{}`), `response_format` (`{"type": "text"}`), `prompt_logprobs` and
-  `truncate_prompt_tokens` on both endpoints; `n` (`1`) on `/v1/completions`; and
-  `echo` (`false`), `add_generation_prompt` (`true`) and `continue_final_message`
-  (`false`) on `/v1/chat/completions`. `stream_options.continuous_usage_stats` is
-  accepted, but streams report usage only on their final chunk.
+- **Some OpenAI and vLLM request fields are not implemented, and get an HTTP 400**
+  unless omitted, null, or set to the value that changes nothing:
+  - on both endpoints: `min_p` and the presence and frequency penalties (`0`),
+    `repetition_penalty` (`1`), `logit_bias` (`{}`), `response_format`
+    (`{"type": "text"}`), `min_tokens` (`0`), `bad_words` and `logprob_token_ids`
+    (`[]`), `return_tokens_as_token_ids` (`false`), `thinking_token_budget`
+    (`-1`), `kv_transfer_params` (`{}`), and `prompt_logprobs`,
+    `truncate_prompt_tokens`, `allowed_token_ids` and `cache_salt`;
+  - on `/v1/completions`: `n` (`1`) and `suffix`;
+  - on `/v1/chat/completions`: `echo` (`false`), `add_generation_prompt` (`true`),
+    `continue_final_message` (`false`), `include_reasoning` (`true`), and
+    `mm_processor_kwargs` and `media_io_kwargs` (`{}`).
+
+  `stream_options.continuous_usage_stats` is accepted, but streams report usage
+  only on their final chunk.
 - **Streaming is not on the high-level API.** `MegatronLLM` and
   `MegatronAsyncLLM` have no streaming `generate`; stream through
   `InferenceClient` or the HTTP frontend.

@@ -51,16 +51,30 @@ _UNSUPPORTED_FIELDS = {
     "response_format": ({"type": "text"},),
     "prompt_logprobs": (),
     "truncate_prompt_tokens": (),
+    "min_tokens": (0,),
+    "bad_words": ([],),
+    # An empty allowlist would allow no token, so only null leaves sampling alone.
+    "allowed_token_ids": (),
+    "logprob_token_ids": ([],),
+    "return_tokens_as_token_ids": (False,),
+    # -1 is vLLM's "no budget".
+    "thinking_token_budget": (-1,),
+    "cache_salt": (),
+    "kv_transfer_params": ({},),
 }
-# /v1/completions returns one choice per prompt.
-_UNSUPPORTED_COMPLETIONS_FIELDS = {**_UNSUPPORTED_FIELDS, "n": (1,)}
-# /v1/chat/completions always renders the template with a generation prompt, and its replies
-# never repeat the last message.
+# /v1/completions returns one choice per prompt, and has no fill-in-the-middle prompt.
+_UNSUPPORTED_COMPLETIONS_FIELDS = {**_UNSUPPORTED_FIELDS, "n": (1,), "suffix": ()}
+# /v1/chat/completions always renders the template with a generation prompt, its replies never
+# repeat the last message and always carry the reasoning a parser splits off, and its media
+# handling is server configuration.
 _UNSUPPORTED_CHAT_FIELDS = {
     **_UNSUPPORTED_FIELDS,
     "echo": (False,),
     "add_generation_prompt": (True,),
     "continue_final_message": (False,),
+    "include_reasoning": (True,),
+    "mm_processor_kwargs": ({},),
+    "media_io_kwargs": ({},),
 }
 
 

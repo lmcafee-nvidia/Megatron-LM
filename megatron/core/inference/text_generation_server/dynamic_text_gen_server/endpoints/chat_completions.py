@@ -1085,6 +1085,10 @@ def _apply_bos_policy(prompt_tokens, tokenizer, add_BOS, offload_params):
     return prompt_tokens
 
 
+# The `reasoning_effort` values vLLM accepts: OpenAI's, plus DeepSeek V4's "max".
+_REASONING_EFFORTS = ("none", "minimal", "low", "medium", "high", "xhigh", "max")
+
+
 @dataclass(frozen=True)
 class _ChatRequestOptions:
     """The non-sampling options of one chat request, read once from the body."""
@@ -1117,6 +1121,16 @@ class _ChatRequestOptions:
         server_chat_template = app_config.get("chat_template", None)
         if server_chat_template:
             chat_template_kwargs["chat_template"] = server_chat_template
+        reasoning_effort = req.get("reasoning_effort")
+        if reasoning_effort is not None:
+            if reasoning_effort not in _REASONING_EFFORTS:
+                raise ValueError(
+                    f"'reasoning_effort' must be one of: {', '.join(_REASONING_EFFORTS)}"
+                )
+            # As in vLLM, the effort reaches the chat template as a variable, and the template
+            # decides what it means. One set in chat_template_kwargs takes precedence.
+            if chat_template_kwargs.get("reasoning_effort") is None:
+                chat_template_kwargs["reasoning_effort"] = reasoning_effort
         prevent_retokenization = req.get(
             "prevent_retokenization", not app_config.get("eval_mode", False)
         )
