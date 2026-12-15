@@ -2729,7 +2729,7 @@ class TestTextGenerationController(TextGenerationControllerTestBase):
 
         class MockTokenizer:
             def detokenize(self, inp, skip_special_tokens=False):
-                return inp[0]
+                return str(inp[0])
 
         self.text_generation_controller.tokenizer = MockTokenizer()
         last_token_logits_top_n_input = (

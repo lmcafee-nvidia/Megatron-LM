@@ -4006,6 +4006,76 @@ def test_recomputed_prompt_scores_repair_the_original_segment():
     assert original.prompt_log_probs is not recomputed.prompt_log_probs
 
 
+def test_cached_prompt_top_n_logprobs_keep_sentencepiece_spaces(sentencepiece_tokenizer):
+    """Candidates "▁true" and "true" are two entries, " true" and "true", not one "true"."""
+    [spaced] = sentencepiece_tokenizer.tokenize(" true")
+    [bare] = sentencepiece_tokenizer.tokenize("true")
+    engine = DynamicInferenceEngine.__new__(DynamicInferenceEngine)
+    engine.controller = types.SimpleNamespace(tokenizer=sentencepiece_tokenizer)
+    request = types.SimpleNamespace(
+        prompt_log_probs=None,
+        prompt_top_n_logprobs=None,
+        sampling_params=types.SimpleNamespace(top_n_logprobs=2),
+        cached_prompt_log_probs=[
+            (0, np.array([-0.1]), np.array([[-0.1, -0.5]]), np.array([[spaced, bare]]))
+        ],
+    )
+
+    engine._place_cached_prompt_log_probs(request)
+
+    assert request.prompt_top_n_logprobs == [{" true": -0.1, "true": -0.5}]
+
+
+def test_generated_top_n_logprobs_complete_split_characters(sentencepiece_tokenizer):
+    """A candidate that completes a character begun by the tokens generated before it gives the
+    whole character, and a SentencePiece candidate keeps its space."""
+    *begun, last = sentencepiece_tokenizer.tokenize("\U0002070e")  # Four byte pieces.
+    [spaced] = sentencepiece_tokenizer.tokenize(" true")
+    request = DynamicInferenceRequest(
+        request_id=7,
+        prompt_tokens=torch.tensor([spaced]),
+        sampling_params=SamplingParams(
+            num_tokens_to_generate=8,
+            termination_id=-1,
+            return_log_probs=True,
+            skip_prompt_log_probs=True,
+            top_n_logprobs=2,
+        ),
+        generated_tokens=list(begun),
+        generated_log_probs=[-0.1] * len(begun),
+        generated_top_n_logprobs=[{"": -0.1} for _ in begun],
+    )
+    request.add_event_add_engine()
+    engine = DynamicInferenceEngine.__new__(DynamicInferenceEngine)
+    engine.requests = {
+        7: types.SimpleNamespace(record=DynamicInferenceRequestRecord.from_request(request))
+    }
+    engine.context = types.SimpleNamespace(kv_block_allocator=types.SimpleNamespace())
+    engine.controller = types.SimpleNamespace(tokenizer=sentencepiece_tokenizer)
+    engine.track_generated_token_events = False
+    engine.num_speculative_tokens = 0
+    engine.stop_word_being_finished_ids = set()
+
+    # A decode step samples the character's last byte piece.
+    engine.post_process_requests(
+        request_ids=torch.tensor([7]),
+        finished_request_ids=torch.empty(0, dtype=torch.int64),
+        evict_request_ids=None,
+        step_time=0.0,
+        sample=torch.tensor([last]),
+        accepted_tokens=None,
+        log_probs=[[-0.1]],
+        consumed_chunked_prefill_request_id=-1,
+        top_n_logprobs={
+            0: [(torch.tensor([-0.1, -2.0], dtype=torch.float64), torch.tensor([last, spaced]))]
+        },
+    )
+
+    request = engine.get_request(7)
+    assert request.generated_tokens == [*begun, last]
+    assert request.generated_top_n_logprobs[-1] == {"\U0002070e": -0.1, " true": -2.0}
+
+
 def test_streaming_partials_are_sent():
     engine = DynamicInferenceEngine.__new__(DynamicInferenceEngine)
     engine._partial_emit_lengths = {}

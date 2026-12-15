@@ -6,6 +6,7 @@ import logging
 
 from megatron.core.inference.inference_request import prepare_multimodal_data
 from megatron.core.inference.media_preprocessing import get_media_token_ids
+from megatron.core.inference.utils import logprob_token_texts
 
 from ..incremental_detokenizer import (
     HuggingFaceFastIncrementalDetokenizer,
@@ -122,7 +123,7 @@ def _completions_logprobs(result, tokenizer, echo):
         token_logprobs = generated_log_probs
         top_logprobs = generated_top_n_logprobs if generated_top_n_logprobs else None
 
-    tokens = [tokenizer.detokenize([tok]) for tok in token_ids]
+    tokens = logprob_token_texts(tokenizer, token_ids)
     text_offset = []
     current_offset = 0
     for tok_str in tokens:

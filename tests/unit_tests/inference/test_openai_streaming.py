@@ -762,6 +762,51 @@ def test_json_safe_helpers_clamp_only_non_finite():
 
 
 @pytest.mark.asyncio
+async def test_stream_logprob_tokens_are_the_text_each_token_adds(sentencepiece_tokenizer):
+    """The echoed SentencePiece piece keeps its space, and the token that completes a character
+    split across chunks gives the whole character."""
+    tokenizer = sentencepiece_tokenizer
+    prompt = tokenizer.tokenize(" true")
+    generated = tokenizer.tokenize("\U0002070e")  # Four byte pieces, streamed one per chunk.
+    stream = AsyncStream(request_id=1, cancel=lambda: None)
+    for token in generated:
+        stream.put({"partial": {"request_id": 1, "new_tokens": [token], "new_log_probs": [-0.5]}})
+    stream.put(
+        {
+            "final": {
+                "prompt_tokens": prompt,
+                "generated_tokens": generated,
+                "generated_log_probs": [-0.5] * len(generated),
+                "sampling_params": {"num_tokens_to_generate": len(generated)},
+            }
+        }
+    )
+    stream.finish()
+
+    records = [
+        record
+        async for record in openai_stream(
+            [stream],
+            tokenizer,
+            [HuggingFaceFastIncrementalDetokenizer(tokenizer, prompt)],
+            chat=False,
+            return_log_probs=True,
+            echo_prompts=[" true"],
+            prompt_token_ids=[prompt],
+        )
+    ]
+    payloads = [json.loads(record.removeprefix("data: ")) for record in records[:-1]]
+
+    tokens = [
+        token
+        for payload in payloads
+        for choice in payload["choices"]
+        for token in (choice["logprobs"] or {}).get("tokens", [])
+    ]
+    assert tokens == [" true", "", "", "", "\U0002070e"]
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("reason", ["stop", "length"])
 async def test_stream_preserves_engine_finish_reason_at_budget(reason):
     stream = AsyncStream(request_id=1, cancel=lambda: None)
