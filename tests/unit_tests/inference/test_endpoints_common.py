@@ -600,6 +600,14 @@ _UNSUPPORTED_FIELDS = [
     ("response_format", {"type": "json_object"}, {"type": "text"}),
     ("prompt_logprobs", 1, None),
     ("truncate_prompt_tokens", 1, None),
+    ("min_tokens", 4, 0),
+    ("bad_words", ["hello"], []),
+    ("allowed_token_ids", [10], None),
+    ("logprob_token_ids", [10], []),
+    ("return_tokens_as_token_ids", True, False),
+    ("thinking_token_budget", 8, -1),
+    ("cache_salt", "salt", None),
+    ("kv_transfer_params", {"do_remote_prefill": True}, {}),
 ]
 _UNSUPPORTED_FIELDS_BY_PATH = {
     CHAT_PATH: _UNSUPPORTED_FIELDS
@@ -607,8 +615,11 @@ _UNSUPPORTED_FIELDS_BY_PATH = {
         ("echo", True, False),
         ("add_generation_prompt", False, True),
         ("continue_final_message", True, False),
+        ("include_reasoning", False, True),
+        ("mm_processor_kwargs", {"num_crops": 4}, {}),
+        ("media_io_kwargs", {"video": {"num_frames": 4}}, {}),
     ],
-    COMPLETIONS_PATH: _UNSUPPORTED_FIELDS + [("n", 3, 1)],
+    COMPLETIONS_PATH: _UNSUPPORTED_FIELDS + [("n", 3, 1), ("suffix", " world", None)],
 }
 
 
@@ -640,6 +651,30 @@ async def test_unsupported_fields_are_rejected_unless_they_change_nothing(
         assert response.status_code == 200, await response.get_data(as_text=True)
     assert client.prompt_tokens == [client.prompt_tokens[0]] * 3
     assert client.sampling_params == [client.sampling_params[0]] * 3
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("path", "field", "value"),
+    [
+        # An empty allowlist allows no token, an empty salt is still a salt, and an empty suffix
+        # still asks for fill-in-the-middle; vLLM refuses all three.
+        pytest.param(CHAT_PATH, "allowed_token_ids", [], id="empty-allowlist"),
+        pytest.param(COMPLETIONS_PATH, "cache_salt", "", id="empty-salt"),
+        pytest.param(COMPLETIONS_PATH, "suffix", "", id="empty-suffix"),
+    ],
+)
+async def test_unsupported_fields_reject_empty_values_that_still_ask_for_something(
+    path, field, value
+):
+    client = ReplyingClient()
+    app = build_app(path, client)
+
+    response = await app.test_client().post(path, json={**BODIES[path], field: value})
+
+    assert response.status_code == 400, f"{field}={value!r} was accepted and ignored"
+    assert await response.get_data(as_text=True) == f"'{field}' is not supported: omit it"
+    assert client.prompt_tokens == []
 
 
 @pytest.mark.asyncio
