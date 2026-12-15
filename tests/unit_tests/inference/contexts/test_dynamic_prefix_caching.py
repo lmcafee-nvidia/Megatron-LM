@@ -4127,6 +4127,8 @@ class TestPrefixCacheRealEngineMatrix(DynamicInferenceEngineTestBase):
             oracle_env.engine.controller.tokenizer.detokenize = (
                 lambda tokens, **_: f"tok_{tokens[0]}"
             )
+            # A top-N above the cache limit is also above the engine's default limit.
+            oracle_env.engine.context.config.max_top_n_logprobs = top_n
             oracle, _, _ = run(oracle_env.engine, 0, prompt, top_n)
             del oracle_env
             self._clear_engine_runtime()
@@ -4136,6 +4138,7 @@ class TestPrefixCacheRealEngineMatrix(DynamicInferenceEngineTestBase):
             cache_config.vocab_size = 128
             engine = self._build_test_env(cache_config).engine
             engine.controller.tokenizer.detokenize = lambda tokens, **_: f"tok_{tokens[0]}"
+            engine.context.config.max_top_n_logprobs = top_n
             run(engine, 10, prompt, 5)
             allocator = engine.context.kv_block_allocator
             entries_before = dict(allocator.pc_state.block_prompt_logprobs)

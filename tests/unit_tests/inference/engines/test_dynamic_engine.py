@@ -4383,6 +4383,7 @@ def _engine_for_resumes(max_sequence_length=32):
     engine.stop_word_finished_request_ids, engine.stop_word_being_finished_ids = set(), set()
     engine.controller.terminating_token_ids.return_value = frozenset()
     engine.controller.vocab_size = 128
+    engine.context.config.max_top_n_logprobs = 20
     # No routing replay: snapshots read no routing.
     engine.context.kv_block_allocator.routing_replay.has_data.return_value = False
     engine._loop = asyncio.new_event_loop()
@@ -5415,6 +5416,8 @@ class TestDynamicInferenceEngine(KVHandoffTestMixin, DynamicInferenceEngineTestB
         message, status = failed_requests_response([failed.serialize()], len(prompt))
         assert status == 400 and reason in message
 
+        # Top-n log-probs over the whole vocabulary need the engine's limit raised to it.
+        engine.context.config.max_top_n_logprobs = vocab_size
         served = engine.add_request(
             1,
             [0, vocab_size - 1],
@@ -5432,6 +5435,68 @@ class TestDynamicInferenceEngine(KVHandoffTestMixin, DynamicInferenceEngineTestB
             engine.step_modern()
         assert served.done() and served.result().status == Status.COMPLETED
         assert len(served.result().generated_tokens) == 4
+
+    @pytest.mark.skipif(
+        not is_fa_min_version("2.7.3"), reason="need latest flash attn for dynamic batching"
+    )
+    @torch.inference_mode()
+    def test_add_request_refuses_top_n_logprobs_above_the_limit(self) -> None:
+        """A top_n_logprobs above `max_top_n_logprobs` (20 by default) fails when it is added,
+        even below the vocabulary size.
+
+        Served, such a request makes each step of its batch take a top-k at its n over every
+        row, and leaves the controller holding pinned host buffers of max_tokens * n * 12 bytes
+        for the engine's life. Admission fails it instead, with a non-transient error that the
+        HTTP server answers with 400; a request at the limit is served, and the buffers stay
+        sized by the limit.
+        """
+        from megatron.core.inference.text_generation_server.dynamic_text_gen_server.endpoints.common import (
+            failed_requests_response,
+        )
+
+        engine = self._build_test_env(DynamicEngineTestConfig(num_requests=0)).engine
+        limit = 20  # The default max_top_n_logprobs.
+        top_n = engine.controller.vocab_size - 1  # Within the vocabulary bound.
+
+        def run(request_id, top_n_logprobs):
+            future = engine.add_request(
+                request_id,
+                [1, 2],
+                SamplingParams(
+                    num_tokens_to_generate=4,
+                    termination_id=-1,
+                    return_log_probs=True,
+                    skip_prompt_log_probs=True,
+                    top_n_logprobs=top_n_logprobs,
+                ),
+            )
+            for _ in range(16):
+                if future.done():
+                    break
+                engine.step_modern()
+            assert future.done()
+            return future.result()
+
+        refused = run(0, top_n)
+        retained = engine.controller._async_sched_top_n_capacity
+        assert retained <= limit, (
+            f"served top_n_logprobs={top_n}: the controller keeps pinned top-n buffers for "
+            f"n={retained} ({engine.context.max_tokens} x {retained} x 12 bytes)"
+        )
+        (error,) = [
+            e.payload
+            for e in refused.events
+            if e.type is DynamicInferenceEventType.ERROR_NONTRANSIENT
+        ]
+        reason = f"top_n_logprobs {top_n} exceeds the engine's limit of {limit}"
+        assert refused.status == Status.FAILED and reason in str(error)
+        assert not engine.waiting_request_ids
+        message, status = failed_requests_response([refused.serialize()], 2)
+        assert status == 400 and reason in message
+
+        served = run(1, limit)
+        assert served.status == Status.COMPLETED and len(served.generated_tokens) == 4
+        assert engine.controller._async_sched_top_n_capacity == limit
 
     @pytest.mark.internal
     @pytest.mark.skipif(

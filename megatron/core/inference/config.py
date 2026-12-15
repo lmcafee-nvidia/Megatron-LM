@@ -895,6 +895,18 @@ class InferenceConfig:
     not sample, so they always use the raw distribution in both modes.
     """
 
+    max_top_n_logprobs: int = 20
+    """The largest `top_n_logprobs` a request may ask for. The engine fails a request asking for
+    more when it is added, and the HTTP server answers it with 400.
+
+    Each step takes a top-k at the batch's largest `top_n_logprobs` over every row it scores,
+    and the engine keeps pinned host buffers of `max_tokens * top_n_logprobs * 12` bytes for
+    the largest it has served, so a request near the vocabulary size slows every request in its
+    batch and holds gigabytes of host memory. The default, 20, is the most OpenAI's
+    `top_logprobs` allows (and vLLM's default `max_logprobs`). Raise it, up to the vocabulary
+    size, to serve more.
+    """
+
     request_metadata_types: Optional[List[Tuple[str, torch.dtype]]] = None
     """
     A list of the per-request metadata types to track. Each entry is a tuple
@@ -1048,6 +1060,11 @@ class InferenceConfig:
             raise ValueError(
                 f"Unsupported logprobs_mode {self.logprobs_mode!r}. "
                 "Supported modes: raw_logprobs, processed_logprobs."
+            )
+
+        if self.max_top_n_logprobs < 0:
+            raise ValueError(
+                f"max_top_n_logprobs must be non-negative, got {self.max_top_n_logprobs}"
             )
 
         if self.gc_mode not in ("default", "defer_full"):

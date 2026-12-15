@@ -2246,6 +2246,14 @@ def _add_inference_args(parser):
                             '"processed_logprobs" applies temperature and top-k/top-p to '
                             'sampled-token and top-N log-probs. Prompt log-probs, '
                             'including prompt top-N, are always raw.')
+    group.add_argument('--inference-dynamic-batching-max-top-n-logprobs',
+                       type=int, default=20,
+                       help='The largest top_n_logprobs (HTTP "logprobs" / "top_logprobs") a '
+                            'request may ask for. The engine fails a request asking for more, '
+                            'and the HTTP server answers it with 400. Each step takes a top-k '
+                            'at the largest over every row it scores, and pinned host buffers '
+                            'of max_tokens * n * 12 bytes are kept for the largest n served. '
+                            'Defaults to 20, OpenAI\'s maximum "top_logprobs".')
     group.add_argument('--inference-logging-step-interval', type=int, default=0,
                        help='Step interval for logging inference metrics. '
                             'Default to 0 to disable inference logging.')
